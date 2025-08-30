@@ -1,9 +1,9 @@
-import { getBearerToken, validateJWT } from "../auth";
-import { respondWithJSON } from "./json";
-import { getVideo } from "../db/videos";
-import type { ApiConfig } from "../config";
-import type { BunRequest } from "bun";
-import { BadRequestError, NotFoundError } from "./errors";
+import {getBearerToken, validateJWT} from "../auth";
+import {respondWithJSON} from "./json";
+import {getVideo, updateVideo} from "../db/videos";
+import type {ApiConfig} from "../config";
+import type {BunRequest} from "bun";
+import {BadRequestError, NotFoundError, UserForbiddenError} from "./errors";
 
 type Thumbnail = {
   data: ArrayBuffer;
@@ -47,7 +47,31 @@ export async function handlerUploadThumbnail(cfg: ApiConfig, req: BunRequest) {
 
   console.log("uploading thumbnail for video", videoId, "by user", userID);
 
-  // TODO: implement the upload here
+  const formData = await req.formData();
+  const thumbnail = formData.get("thumbnail");
+  if (!(thumbnail instanceof File)) {
+    throw new BadRequestError("Missing thumbnail file");
+  }
+  const MAX_UPLOAD_SIZE = 10 << 20;
+  if (thumbnail.size > MAX_UPLOAD_SIZE) {
+      throw new BadRequestError("Thumbnail file too large");
+  }
+  const mediaType = thumbnail.type;
+  const data = await thumbnail.arrayBuffer();
 
-  return respondWithJSON(200, null);
+  const videoData = getVideo(cfg.db, videoId);
+  if (!videoData) {
+    throw new NotFoundError("Couldn't find video");
+  }
+  if (videoData.userID !== userID) {
+    throw new UserForbiddenError("Not authorized to upload thumbnail for this video");
+  }
+
+  videoThumbnails.set(videoId, { data, mediaType });
+
+  videoData.thumbnailURL = `http://localhost:${cfg.port}/api/thumbnails/${videoId}`;
+
+  updateVideo(cfg.db, videoData);
+
+  return respondWithJSON(200, videoData);
 }
