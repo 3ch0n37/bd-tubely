@@ -4,6 +4,7 @@ import {getVideo, updateVideo} from "../db/videos";
 import type {ApiConfig} from "../config";
 import type {BunRequest} from "bun";
 import {BadRequestError, NotFoundError, UserForbiddenError} from "./errors";
+import * as path from "node:path";
 
 type Thumbnail = {
   data: ArrayBuffer;
@@ -33,8 +34,14 @@ export async function handlerUploadThumbnail(cfg: ApiConfig, req: BunRequest) {
   const mediaType = thumbnail.type;
   const data = await thumbnail.arrayBuffer();
 
-  const encodedData = Buffer.from(data).toString("base64");
-  const dataUrl = `data:${mediaType};base64,${encodedData}`;
+  const extension = path.extname(thumbnail.name);
+  if (extension !== ".jpg" && extension !== ".jpeg" && extension !== ".png") {
+    throw new BadRequestError("Invalid thumbnail file type");
+  }
+
+  const thumbnailPath = path.join(cfg.assetsRoot, `${videoId}${extension}`);
+  const dataUrl = `http://localhost:${cfg.port}/assets/${videoId}${extension}`;
+  await Bun.write(thumbnailPath, Buffer.from(data));
 
   const videoData = getVideo(cfg.db, videoId);
   if (!videoData) {
