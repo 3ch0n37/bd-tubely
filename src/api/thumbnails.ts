@@ -5,6 +5,7 @@ import type {ApiConfig} from "../config";
 import type {BunRequest} from "bun";
 import {BadRequestError, NotFoundError, UserForbiddenError} from "./errors";
 import * as path from "node:path";
+import {randomBytes} from "crypto";
 
 type Thumbnail = {
   data: ArrayBuffer;
@@ -39,8 +40,10 @@ export async function handlerUploadThumbnail(cfg: ApiConfig, req: BunRequest) {
     throw new BadRequestError("Invalid thumbnail file type");
   }
 
-  const thumbnailPath = path.join(cfg.assetsRoot, `${videoId}${extension}`);
-  const dataUrl = `http://localhost:${cfg.port}/assets/${videoId}${extension}`;
+  const thumbnailName = randomBytes(32).toString("base64");
+
+  const thumbnailPath = path.join(cfg.assetsRoot, `${thumbnailName}${extension}`);
+  const thumbnailUrl = `http://localhost:${cfg.port}/assets/${thumbnailName}${extension}`;
   await Bun.write(thumbnailPath, Buffer.from(data));
 
   const videoData = getVideo(cfg.db, videoId);
@@ -51,7 +54,7 @@ export async function handlerUploadThumbnail(cfg: ApiConfig, req: BunRequest) {
     throw new UserForbiddenError("Not authorized to upload thumbnail for this video");
   }
 
-  videoData.thumbnailURL = dataUrl;
+  videoData.thumbnailURL = thumbnailUrl;
 
   updateVideo(cfg.db, videoData);
 
