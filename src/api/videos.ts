@@ -7,6 +7,19 @@ import {getVideo, updateVideo} from "../db/videos.ts";
 import {BadRequestError, NotFoundError, UserForbiddenError} from "./errors.ts";
 import {randomBytes} from "crypto";
 
+async function getVideoAspectRatio(filePath: string) {
+    const proc = Bun.spawn(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', filePath]);
+    const exitCode = await proc.exited;
+    if (exitCode !== 0) {
+        return 0;
+    }
+    const stdout = await new Response(proc.stdout).text();
+    const data = JSON.parse(stdout);
+    const width = parseInt(data.streams[0].width);
+    const height = parseInt(data.streams[0].height);
+    return width / height;
+}
+
 export async function handlerUploadVideo(cfg: ApiConfig, req: BunRequest) {
     const MAX_UPLOAD_SIZE = 1 << 30;
     const { videoId } = req.params as { videoId?: string };
@@ -41,10 +54,24 @@ export async function handlerUploadVideo(cfg: ApiConfig, req: BunRequest) {
     }
     const extension = mediaType.split("/").pop();
     const temporaryName = randomBytes(32).toString("hex");
-    const s3Key = `${temporaryName}.${extension}`;
-    const temporaryPath = `/tmp/${s3Key}`;
+    const tempFileName = `${temporaryName}.${extension}`;
+    const temporaryPath = `/tmp/${tempFileName}`;
 
     await Bun.write(temporaryPath, await video.arrayBuffer());
+
+    const aspectRatio = await getVideoAspectRatio(temporaryPath);
+    if (aspectRatio === 0) {
+        throw new BadRequestError("Invalid video file");
+    }
+
+    let prefix = 'landscape';
+    if (aspectRatio < 0.95) {
+        prefix = 'portrait';
+    } else if (aspectRatio > 0.95 && aspectRatio < 1.05) {
+        prefix = 'other';
+    }
+    const s3Key = `${prefix}/${tempFileName}`;
+
     const temporaryFile = Bun.file(temporaryPath);
     const s3file = cfg.s3Client.file(s3Key, {
         bucket: cfg.s3Bucket,
