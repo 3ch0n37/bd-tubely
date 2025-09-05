@@ -6,6 +6,7 @@ import {getBearerToken, validateJWT} from "../auth.ts";
 import {getVideo, updateVideo} from "../db/videos.ts";
 import {BadRequestError, NotFoundError, UserForbiddenError} from "./errors.ts";
 import {randomBytes} from "crypto";
+import {basename, extname} from "node:path";
 
 async function getVideoAspectRatio(filePath: string) {
     const proc = Bun.spawn(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', filePath]);
@@ -18,6 +19,18 @@ async function getVideoAspectRatio(filePath: string) {
     const width = parseInt(data.streams[0].width);
     const height = parseInt(data.streams[0].height);
     return width / height;
+}
+
+async function processVideoForFastStart(inputFilePath: string) {
+    const extension = extname(inputFilePath);
+    const videoName = basename(inputFilePath, extension);
+    const outputFilePath = `/tmp/${videoName}.processed${extension}`;
+    const proc = Bun.spawn(['ffmpeg', '-i', inputFilePath, '-c:v', 'copy', '-c:a', 'copy', '-movflags', '+faststart', '-f', 'mp4', outputFilePath]);
+    const exitCode = await proc.exited;
+    if (exitCode !== 0) {
+        return null;
+    }
+    return outputFilePath;
 }
 
 export async function handlerUploadVideo(cfg: ApiConfig, req: BunRequest) {
@@ -63,6 +76,10 @@ export async function handlerUploadVideo(cfg: ApiConfig, req: BunRequest) {
     if (aspectRatio === 0) {
         throw new BadRequestError("Invalid video file");
     }
+    const processedPath = await processVideoForFastStart(temporaryPath);
+    if (!processedPath) {
+        throw new Error("Video processing failed.");
+    }
 
     let prefix = 'landscape';
     if (aspectRatio < 0.95) {
@@ -70,9 +87,9 @@ export async function handlerUploadVideo(cfg: ApiConfig, req: BunRequest) {
     } else if (aspectRatio > 0.95 && aspectRatio < 1.05) {
         prefix = 'other';
     }
-    const s3Key = `${prefix}/${tempFileName}`;
+    const s3Key = `${prefix}/${basename(processedPath)}`;
 
-    const temporaryFile = Bun.file(temporaryPath);
+    const temporaryFile = Bun.file(processedPath);
     const s3file = cfg.s3Client.file(s3Key, {
         bucket: cfg.s3Bucket,
         type: mediaType
