@@ -3,7 +3,7 @@ import {respondWithJSON} from "./json";
 import {type ApiConfig} from "../config";
 import type {BunRequest} from "bun";
 import {getBearerToken, validateJWT} from "../auth.ts";
-import {getVideo, updateVideo} from "../db/videos.ts";
+import {getVideo, updateVideo, type Video} from "../db/videos.ts";
 import {BadRequestError, NotFoundError, UserForbiddenError} from "./errors.ts";
 import {randomBytes} from "crypto";
 import {basename, extname} from "node:path";
@@ -31,6 +31,17 @@ async function processVideoForFastStart(inputFilePath: string) {
         return null;
     }
     return outputFilePath;
+}
+
+function generatePresignedURL(cfg: ApiConfig, key: string, expireTime: number) {
+    return cfg.s3Client.presign(key, {expiresIn: expireTime});
+}
+
+export function dbVideoToSignedVideo(cfg: ApiConfig, video: Video) {
+    if(video.videoURL) {
+        video.videoURL = generatePresignedURL(cfg, video.videoURL!, 3600);
+    }
+    return video;
 }
 
 export async function handlerUploadVideo(cfg: ApiConfig, req: BunRequest) {
@@ -96,10 +107,10 @@ export async function handlerUploadVideo(cfg: ApiConfig, req: BunRequest) {
     })
     await s3file.write(temporaryFile);
 
-    videoData.videoURL = `https://${cfg.s3Bucket}.s3.${cfg.s3Region}.amazonaws.com/${s3Key}`;
+    videoData.videoURL = s3Key;
     updateVideo(cfg.db, videoData);
 
     await temporaryFile.delete();
 
-    return respondWithJSON(200, videoData);
+    return respondWithJSON(200, dbVideoToSignedVideo(cfg, videoData));
 }
