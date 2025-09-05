@@ -33,17 +33,6 @@ async function processVideoForFastStart(inputFilePath: string) {
     return outputFilePath;
 }
 
-function generatePresignedURL(cfg: ApiConfig, key: string, expireTime: number) {
-    return cfg.s3Client.presign(key, {expiresIn: expireTime});
-}
-
-export function dbVideoToSignedVideo(cfg: ApiConfig, video: Video) {
-    if(video.videoURL) {
-        video.videoURL = generatePresignedURL(cfg, video.videoURL!, 3600);
-    }
-    return video;
-}
-
 export async function handlerUploadVideo(cfg: ApiConfig, req: BunRequest) {
     const MAX_UPLOAD_SIZE = 1 << 30;
     const { videoId } = req.params as { videoId?: string };
@@ -107,10 +96,10 @@ export async function handlerUploadVideo(cfg: ApiConfig, req: BunRequest) {
     })
     await s3file.write(temporaryFile);
 
-    videoData.videoURL = s3Key;
+    videoData.videoURL = `https://${cfg.s3CfDistribution}/${s3Key}`;
     updateVideo(cfg.db, videoData);
 
     await temporaryFile.delete();
 
-    return respondWithJSON(200, dbVideoToSignedVideo(cfg, videoData));
+    return respondWithJSON(200, videoData);
 }
